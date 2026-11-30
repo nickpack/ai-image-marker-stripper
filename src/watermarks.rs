@@ -314,13 +314,11 @@ pub fn process(input: &Cleaned, settings: Settings<'_>) -> Result<Cleaned> {
         fs::symlink_metadata(&output)?.file_type().is_file(),
         "watermark backend output is not a regular file"
     );
-    let file = File::open(&output)?;
-    ensure!(
-        file.metadata()?.len() <= settings.byte_limit,
-        "watermark output exceeds size limit"
-    );
+    // Read at most one byte over the limit, so an oversized file is detected
+    // without reading all of it.
     let mut bytes = vec![];
-    file.take(settings.byte_limit.saturating_add(1))
+    File::open(&output)?
+        .take(settings.byte_limit.saturating_add(1))
         .read_to_end(&mut bytes)?;
     ensure!(
         bytes.len() as u64 <= settings.byte_limit,

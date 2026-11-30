@@ -143,6 +143,15 @@ fn extensionless_clean_files_and_invalid_destinations() {
     );
 }
 
+#[test]
+fn directories_are_not_accepted_as_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("folder.png")).unwrap();
+    let result = cli(dir.path(), &["folder.png"]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("regular file"));
+}
+
 #[cfg(unix)]
 #[test]
 fn in_place_refuses_symlinks_and_preserves_permissions() {

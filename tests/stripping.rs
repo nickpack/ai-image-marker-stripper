@@ -294,6 +294,14 @@ fn malformed_containers_are_rejected() {
     }
     let nested = riff(&riff_chunk(b"ANMF", &[0; 15]));
     assert!(strip(&nested, Options::default()).is_err());
+    let no_header = [&plain[..8], &png_chunk(b"IDAT", b"data")[..]].concat();
+    let error = strip(&no_header, Options::default()).unwrap_err();
+    assert!(error.to_string().contains("13-byte IHDR"), "{error}");
+    let error = strip(b"\xff\xd8\xff\xd8", Options::default()).unwrap_err();
+    assert!(
+        error.to_string().contains("unexpected JPEG marker FFD8"),
+        "{error}"
+    );
 }
 
 #[test]

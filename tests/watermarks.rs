@@ -393,6 +393,31 @@ fn visible_only_no_detection_saves_a_metadata_clean_png() {
 }
 
 #[test]
+fn visible_only_no_detection_respects_the_size_limit() {
+    use ai_image_marker_stripper::{
+        Options, strip,
+        watermarks::{self, Mode, Settings},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    backend(dir.path(), "exit 0");
+    let input = strip(&image(image::ImageFormat::Png), Options::default()).unwrap();
+    let error = watermarks::process(
+        &input,
+        Settings {
+            mode: Mode::Visible,
+            executable: &dir.path().join("fake backend.sh"),
+            allow_download: false,
+            strength: 0.1,
+            timeout: std::time::Duration::from_secs(10),
+            byte_limit: 10,
+            options: Options::default(),
+        },
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("exceeds size limit"), "{error}");
+}
+
+#[test]
 fn pixel_modes_refuse_transparency_high_depth_and_animation() {
     let dir = tempfile::tempdir().unwrap();
     let rgba = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(

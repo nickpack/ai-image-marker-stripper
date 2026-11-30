@@ -98,7 +98,10 @@ jobs:
           mkdir "$NAME"
           cp "target/$TARGET/release/$NAME" README.md LICENSE "$NAME/"
           "$NAME/$NAME" --version
-          if ldd "$NAME/$NAME"; then
+          # A dynamically linked binary has an interpreter or needs shared
+          # libraries. (ldd can't be used: it exits 0 for static-pie binaries.)
+          if readelf -l "$NAME/$NAME" | grep -q INTERP ||
+             readelf -d "$NAME/$NAME" | grep -q NEEDED; then
             echo "::error::Binary is dynamically linked"
             exit 1
           fi

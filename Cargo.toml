@@ -1,0 +1,30 @@
+# Copyright (c) 2026 Nikki James Pack
+# SPDX-License-Identifier: MIT
+
+[package]
+name = "ai-image-marker-stripper"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+authors = ["Nikki James Pack"]
+description = "Remove image metadata and optionally process pixel watermarks through a local backend"
+license = "MIT"
+repository = "https://github.com/nickpack/ai-image-marker-stripper"
+documentation = "https://docs.rs/ai-image-marker-stripper"
+readme = "README.md"
+keywords = ["metadata", "exif", "c2pa", "watermark", "privacy"]
+categories = ["command-line-utilities", "multimedia::images"]
+# Tests are included because src/ loads its unit tests from tests/unit/.
+include = ["/src", "/tests", "/README.md", "/LICENSE", "/CONTRIBUTING.md"]
+
+[dependencies]
+anyhow = "1.0"
+clap = { version = "4.6", features = ["derive"] }
+crc32fast = "1.5"
+tempfile = "3.27"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

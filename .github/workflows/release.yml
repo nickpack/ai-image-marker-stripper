@@ -1,0 +1,190 @@
+# Copyright (c) 2026 Nikki James Pack
+# SPDX-License-Identifier: MIT
+#
+# Pushing a tag such as v1.2.3 builds, tests and packages the macOS, Linux and
+# Windows binaries, publishes them as a GitHub release, then publishes the crate
+# to crates.io. Tags containing a hyphen (v1.2.3-rc.1) are published as
+# pre-releases.
+#
+# Running the workflow manually builds and uploads the packages as workflow
+# artifacts without creating a release, which is useful for testing.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NAME: ai-image-marker-stripper
+
+jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag matches the Cargo.toml version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
+
+  macos:
+    needs: check-version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: |
+          rustup update stable
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Test
+        run: cargo test --locked
+      - name: Build
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+      - name: Package universal binary
+        run: |
+          mkdir "$NAME"
+          lipo -create -output "$NAME/$NAME" \
+            "target/aarch64-apple-darwin/release/$NAME" \
+            "target/x86_64-apple-darwin/release/$NAME"
+          # Ad-hoc signature, required for the merged binary to run on Apple
+          # Silicon. This is not a Developer ID signature or notarization.
+          codesign --force --sign - "$NAME/$NAME"
+          "$NAME/$NAME" --version
+          cp README.md LICENSE "$NAME/"
+          tar -czf "$NAME-macos-universal.tar.gz" "$NAME"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: ${{ env.NAME }}-macos-universal.tar.gz
+          if-no-files-found: error
+
+  linux:
+    needs: check-version
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      # musl produces a fully static binary that runs on any distribution.
+      TARGET: ${{ matrix.arch }}-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: |
+          rustup update stable
+          rustup default stable
+          rustup target add "$TARGET"
+      - name: Test
+        run: cargo test --locked --target "$TARGET"
+      - name: Build
+        run: cargo build --release --locked --target "$TARGET"
+      - name: Package
+        run: |
+          mkdir "$NAME"
+          cp "target/$TARGET/release/$NAME" README.md LICENSE "$NAME/"
+          "$NAME/$NAME" --version
+          if ldd "$NAME/$NAME"; then
+            echo "::error::Binary is dynamically linked"
+            exit 1
+          fi
+          tar -czf "$NAME-linux-${{ matrix.arch }}.tar.gz" "$NAME"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: ${{ env.NAME }}-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+
+  windows:
+    needs: check-version
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: |
+          rustup update stable
+          rustup default stable
+      # An explicit --target keeps the static C runtime setting in
+      # .cargo/config.toml away from build scripts and proc macros.
+      - name: Test
+        run: cargo test --locked --target x86_64-pc-windows-msvc
+      - name: Build
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc
+      - name: Package
+        run: |
+          New-Item -ItemType Directory $env:NAME | Out-Null
+          Copy-Item "target/x86_64-pc-windows-msvc/release/$env:NAME.exe", README.md, LICENSE $env:NAME
+          & "$env:NAME/$env:NAME.exe" --version
+          Compress-Archive -Path $env:NAME -DestinationPath "$env:NAME-windows-x86_64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: ${{ env.NAME }}-windows-x86_64.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [macos, linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Write checksums
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS.txt
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            --verify-tag \
+            "${prerelease[@]}"
+
+  # Uses crates.io trusted publishing, so no API token is stored in the repo.
+  # Requires the crate to be linked to this repository and workflow in its
+  # crates.io settings (see CONTRIBUTING.md).
+  crates-io:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: |
+          rustup update stable
+          rustup default stable
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      - name: Publish to crates.io
+        run: cargo publish --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

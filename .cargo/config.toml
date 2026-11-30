@@ -1,0 +1,10 @@
+# Copyright (c) 2026 Nikki James Pack
+# SPDX-License-Identifier: MIT
+
+[alias]
+coverage = ["llvm-cov", "--all-targets", "--locked", "--ignore-filename-regex", "/tests/", "--fail-under-lines", "100", "--fail-under-functions", "100", "--fail-uncovered-lines", "0", "--fail-uncovered-functions", "0"]
+
+# Link the C runtime statically so Windows users don't need the Visual C++
+# redistributable installed.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

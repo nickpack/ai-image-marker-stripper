@@ -1,0 +1,72 @@
+# Copyright (c) 2026 Nikki James Pack
+# SPDX-License-Identifier: MIT
+name: Rust checks and coverage
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust tooling
+        run: |
+          rustup update stable
+          rustup default stable
+          rustup component add rustfmt clippy llvm-tools-preview
+          cargo install cargo-llvm-cov --version 0.8.7 --locked
+      - name: Check formatting
+        run: cargo fmt --check
+      - name: Check lints
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Check documentation
+        run: cargo doc --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - name: Require 100% application line and function coverage
+        run: cargo coverage --json --output-path target/coverage.json
+      - name: Render coverage report
+        run: cargo llvm-cov report --html --ignore-filename-regex '/tests/'
+      - name: Upload coverage reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.os }}
+          path: |
+            target/coverage.json
+            target/llvm-cov/html/
+
+  # The backend and symlink tests are Unix-only, so Windows runs the test
+  # suite without the coverage gate.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust tooling
+        run: |
+          rustup update stable
+          rustup default stable
+          rustup component add clippy
+      - name: Check lints
+        run: cargo clippy --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings
+      - name: Test
+        run: cargo test --locked --target x86_64-pc-windows-msvc
+
+  # Keep in sync with rust-version in Cargo.toml.
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust 1.88
+        run: rustup toolchain install 1.88 --profile minimal
+      - name: Test on the minimum supported Rust version
+        run: cargo +1.88 test --locked
